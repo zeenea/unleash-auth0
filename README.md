@@ -13,9 +13,11 @@ See [SOURCE.md](SOURCE.md) for the exact upstream version we build on.
 
 - `AUTH_TYPE=custom` is set in code; `server.mjs` mounts the login routes and an admin-guard.
 - `/api/admin/login` starts an Auth0 authorization-code flow with PKCE.
-- `/api/auth/callback` exchanges the code, reads the Auth0 group claim, and requires membership
-  of `feature-toggle-<ENVIRONMENT>`. Members are created in Unleash with the Admin root role;
-  anyone else gets redirected to the login-error page and no user is created.
+- `/api/auth/callback` exchanges the code, reads the Auth0 group claim, and maps it to a root role:
+  members of `feature-toggle-<ENVIRONMENT>` get **Admin**, every other authenticated user gets
+  **Viewer** — read-only, which support needs to check a flag's state in production without write
+  access. The role is reconciled at each login, since Unleash only sets it when it creates the user.
+  A missing email, or a failed exchange, still lands on the login-error page with no user created.
 - The SDK endpoints (`/api/client`, `/api/frontend`) are untouched and stay token-authenticated.
 
 The login route and callback path are the same as the previous image, so existing Auth0
@@ -35,6 +37,7 @@ application callback URLs keep working.
 | `AUTH0_GROUP_PROPERTY_NAME` | no | default `https://www.zeenea.com/group` |
 | `AUTH0_ALLOWED_GROUP_PREFIX` | no | default `feature-toggle-` |
 | `AUTH0_ADMIN_ROOT_ROLE_ID` | no | default `1` (Admin in OSS) |
+| `AUTH0_VIEWER_ROOT_ROLE_ID` | no | default `3` (Viewer in OSS); the role of a user outside the group |
 
 All the usual Unleash variables apply. Note `DATABASE_SSL` defaults to `true` in v8, which is
 what Aurora requires (`rds.force_ssl = 1`).

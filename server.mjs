@@ -15,6 +15,7 @@ const {
 } = process.env;
 
 const ADMIN_ROOT_ROLE_ID = Number(process.env.AUTH0_ADMIN_ROOT_ROLE_ID || 1);
+const VIEWER_ROOT_ROLE_ID = Number(process.env.AUTH0_VIEWER_ROOT_ROLE_ID || 3);
 const STATE_COOKIE = 'zeenea_oidc';
 const STATE_TTL_MS = 10 * 60 * 1000;
 
@@ -150,18 +151,27 @@ function zeeneaAuth(basePath) {
         if (!email) {
           return deny('no email in profile');
         }
-        if (!groups.includes(allowedGroup())) {
-          return deny(`${email} is not in ${allowedGroup()}`);
-        }
+
+        const rootRole = groups.includes(allowedGroup())
+          ? ADMIN_ROOT_ROLE_ID
+          : VIEWER_ROOT_ROLE_ID;
 
         const user = await services.userService.loginUserSSO({
           email,
           name: profile.name,
-          rootRole: ADMIN_ROOT_ROLE_ID,
+          rootRole,
           autoCreate: true,
         });
+
+        // loginUserSSO applies rootRole only when it creates the user, so a change of group
+        // afterwards would otherwise never reach an existing account.
+        const currentRole = await services.accessService.getRootRoleForUser(user.id);
+        if (currentRole?.id !== rootRole) {
+          await services.accessService.setUserRootRole(user.id, rootRole);
+        }
+
         await startSession(req, user);
-        logger.info(`Auth0 login: ${email}`);
+        logger.info(`Auth0 login: ${email} as root role ${rootRole}`);
         return res.redirect(`${basePath}/`);
       } catch (error) {
         return deny(error.message);
