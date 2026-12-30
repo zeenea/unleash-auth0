@@ -46,8 +46,20 @@ what Aurora requires (`rds.force_ssl = 1`).
 
 1. Change the pinned digest in `Dockerfile`.
 2. Update the version and digest in `SOURCE.md`.
-3. Rebuild and re-test the login flow — `server.mjs` imports `dist/lib/server-impl.js`, an
-   internal path that upstream may move.
+3. Run `./scripts/smoke.sh` — `server.mjs` imports `dist/lib/server-impl.js`, an internal path
+   that upstream may move, and the smoke test fails if the login no longer works.
+
+## Tests
+
+```sh
+node --test          # unit: PKCE, the signed state cookie, the group-to-role mapping
+./scripts/smoke.sh   # end-to-end: database, fake IdP and the pinned image, about a minute
+```
+
+The smoke test holds the access scenarios this image exists for: an unauthenticated request is
+refused; a member of `feature-toggle-<ENVIRONMENT>` is Admin and may create a flag; the same
+account once it leaves the group is Viewer, reading flags but not creating one; and a new account
+with no group is created as Viewer. Both run in CI on every change.
 
 ## Licence
 

@@ -2,6 +2,14 @@ import crypto from 'node:crypto';
 import { start } from './dist/lib/server-impl.js';
 import AuthenticationRequired from './dist/lib/types/authentication-required.js';
 import { startSession } from './dist/lib/sessions/session-lifecycle.js';
+import {
+  STATE_TTL_MS,
+  allowedGroup,
+  authorizeUrl,
+  openState,
+  rootRoleFor,
+  sealState,
+} from './auth.mjs';
 
 const {
   AUTH0_DOMAIN,
@@ -17,52 +25,12 @@ const {
 const ADMIN_ROOT_ROLE_ID = Number(process.env.AUTH0_ADMIN_ROOT_ROLE_ID || 1);
 const VIEWER_ROOT_ROLE_ID = Number(process.env.AUTH0_VIEWER_ROOT_ROLE_ID || 3);
 const STATE_COOKIE = 'zeenea_oidc';
-const STATE_TTL_MS = 10 * 60 * 1000;
 
 const base64url = (buf) => buf.toString('base64url');
 
-function sign(payload) {
-  return crypto.createHmac('sha256', SECRET).update(payload).digest('base64url');
-}
-
-function sealState(data) {
-  const payload = base64url(Buffer.from(JSON.stringify(data)));
-  return `${payload}.${sign(payload)}`;
-}
-
-function openState(token) {
-  const [payload, signature] = (token || '').split('.');
-  if (!payload || !signature) return undefined;
-  const expected = sign(payload);
-  if (
-    expected.length !== signature.length ||
-    !crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(signature))
-  ) {
-    return undefined;
-  }
-  try {
-    const data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
-    return Date.now() - data.ts > STATE_TTL_MS ? undefined : data;
-  } catch {
-    return undefined;
-  }
-}
-
 const issuer = () => process.env.AUTH0_ISSUER || `https://${AUTH0_DOMAIN}`;
 
-function authorizeUrl({ state, verifier, redirectUri }) {
-  const challenge = base64url(crypto.createHash('sha256').update(verifier).digest());
-  const params = new URLSearchParams({
-    client_id: AUTH0_CLIENT_ID,
-    response_type: 'code',
-    redirect_uri: redirectUri,
-    scope: 'openid email profile',
-    state,
-    code_challenge: challenge,
-    code_challenge_method: 'S256',
-  });
-  return `${issuer()}/authorize?${params}`;
-}
+const group = allowedGroup({ prefix: AUTH0_ALLOWED_GROUP_PREFIX, environment: ENVIRONMENT });
 
 async function exchangeCode({ code, verifier, redirectUri }) {
   const response = await fetch(`${issuer()}/oauth/token`, {
@@ -93,10 +61,6 @@ async function fetchProfile(accessToken) {
   return response.json();
 }
 
-function allowedGroup() {
-  return `${AUTH0_ALLOWED_GROUP_PREFIX}${ENVIRONMENT}`;
-}
-
 function cookieOptions(req) {
   return {
     httpOnly: true,
@@ -118,12 +82,24 @@ function zeeneaAuth(basePath) {
     app.get(loginRoute, (req, res) => {
       const verifier = base64url(crypto.randomBytes(32));
       const state = base64url(crypto.randomBytes(16));
-      res.cookie(STATE_COOKIE, sealState({ state, verifier, ts: Date.now() }), cookieOptions(req));
-      res.redirect(authorizeUrl({ state, verifier, redirectUri: AUTH0_CALLBACK_URL }));
+      res.cookie(
+        STATE_COOKIE,
+        sealState({ secret: SECRET, data: { state, verifier, ts: Date.now() } }),
+        cookieOptions(req),
+      );
+      res.redirect(
+        authorizeUrl({
+          issuer: issuer(),
+          clientId: AUTH0_CLIENT_ID,
+          redirectUri: AUTH0_CALLBACK_URL,
+          state,
+          verifier,
+        }),
+      );
     });
 
     app.get(callbackRoute, async (req, res) => {
-      const pending = openState(req.cookies[STATE_COOKIE]);
+      const pending = openState({ secret: SECRET, token: req.cookies[STATE_COOKIE] });
       res.clearCookie(STATE_COOKIE, cookieOptions(req));
 
       const deny = (reason) => {
@@ -152,9 +128,12 @@ function zeeneaAuth(basePath) {
           return deny('no email in profile');
         }
 
-        const rootRole = groups.includes(allowedGroup())
-          ? ADMIN_ROOT_ROLE_ID
-          : VIEWER_ROOT_ROLE_ID;
+        const rootRole = rootRoleFor({
+          groups,
+          group,
+          adminRoleId: ADMIN_ROOT_ROLE_ID,
+          viewerRoleId: VIEWER_ROOT_ROLE_ID,
+        });
 
         const user = await services.userService.loginUserSSO({
           email,
