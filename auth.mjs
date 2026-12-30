@@ -22,11 +22,11 @@ export function openState({ secret, token, now = Date.now(), ttlMs = STATE_TTL_M
   if (!payload || !signature) {
     return undefined;
   }
-  const expected = sign(secret, payload);
-  if (
-    expected.length !== signature.length ||
-    !crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(signature))
-  ) {
+  const expected = Buffer.from(sign(secret, payload));
+  const given = Buffer.from(signature);
+  // Byte length, not string length: timingSafeEqual throws on inputs of different size, and a
+  // signature can hold the same number of characters as the expected one in more bytes.
+  if (expected.length !== given.length || !crypto.timingSafeEqual(expected, given)) {
     return undefined;
   }
   try {
@@ -55,5 +55,8 @@ export function allowedGroup({ prefix, environment }) {
 }
 
 export function rootRoleFor({ groups, group, adminRoleId, viewerRoleId }) {
-  return (groups || []).includes(group) ? adminRoleId : viewerRoleId;
+  // A string would make `includes` a substring test: "feature-toggle-dev-team" would match
+  // "feature-toggle-dev" and grant Admin.
+  const list = Array.isArray(groups) ? groups : [];
+  return list.includes(group) ? adminRoleId : viewerRoleId;
 }

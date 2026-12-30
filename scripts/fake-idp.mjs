@@ -31,13 +31,11 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     res.writeHead(200, { 'content-type': 'application/json' });
-    return res.end(
-      JSON.stringify({
-        email: EMAIL,
-        name: 'Smoke User',
-        'https://www.zeenea.com/group': GROUP.split(',').filter(Boolean),
-      }),
-    );
+    const profile = { email: EMAIL, name: 'Smoke User' };
+    if (process.env.CLAIM_MISSING !== 'true') {
+      profile['https://www.zeenea.com/group'] = GROUP.split(',').filter(Boolean);
+    }
+    return res.end(JSON.stringify(profile));
   }
 
   res.writeHead(404).end('not found');

@@ -77,6 +77,15 @@ test('a malformed or missing state is refused', () => {
   assert.equal(openState({ secret: 'secret', token: undefined }), undefined);
 });
 
+test('a signature of the right length in characters but not in bytes is refused, not thrown', () => {
+  const token = sealState({ secret: 'secret', data: { state: 's', verifier: 'v', ts: Date.now() } });
+  const [payload, signature] = token.split('.');
+  const swapped = `é${signature.slice(0, -1)}`;
+
+  assert.equal(swapped.length, signature.length);
+  assert.equal(openState({ secret: 'secret', token: `${payload}.${swapped}` }), undefined);
+});
+
 test('the allowed group is the prefix plus the environment', () => {
   assert.equal(allowedGroup({ prefix: 'feature-toggle-', environment: 'preprod' }), 'feature-toggle-preprod');
 });
@@ -88,4 +97,11 @@ test('a member of the group gets Admin, anyone else Viewer', () => {
   assert.equal(rootRoleFor({ ...roles, groups: ['other'] }), 3);
   assert.equal(rootRoleFor({ ...roles, groups: [] }), 3);
   assert.equal(rootRoleFor({ ...roles, groups: undefined }), 3);
+});
+
+test('a claim that is a string never matches by substring', () => {
+  const roles = { group: 'feature-toggle-dev', adminRoleId: 1, viewerRoleId: 3 };
+
+  assert.equal(rootRoleFor({ ...roles, groups: 'feature-toggle-dev-team' }), 3);
+  assert.equal(rootRoleFor({ ...roles, groups: ['feature-toggle-dev-team'] }), 3);
 });

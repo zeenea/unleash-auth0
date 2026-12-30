@@ -18,6 +18,9 @@ See [SOURCE.md](SOURCE.md) for the exact upstream version we build on.
   **Viewer** — read-only, which support needs to check a flag's state in production without write
   access. The role is reconciled at each login, since Unleash only sets it when it creates the user.
   A missing email, or a failed exchange, still lands on the login-error page with no user created.
+- The group claim must be present and a list, empty (`[]`) for someone in no group. A profile
+  without it is refused rather than demoted: a renamed Auth0 action then fails loudly instead of
+  stripping Admin from every account at once.
 - The SDK endpoints (`/api/client`, `/api/frontend`) are untouched and stay token-authenticated.
 
 The login route and callback path are the same as the previous image, so existing Auth0
@@ -58,8 +61,9 @@ node --test          # unit: PKCE, the signed state cookie, the group-to-role ma
 
 The smoke test holds the access scenarios this image exists for: an unauthenticated request is
 refused; a member of `feature-toggle-<ENVIRONMENT>` is Admin and may create a flag; the same
-account once it leaves the group is Viewer, reading flags but not creating one; and a new account
-with no group is created as Viewer. Both run in CI on every change.
+account once it leaves the group is Viewer, reading flags but not creating one, and gets Admin back
+when it returns; a new account with no group is created as Viewer; and a profile without the claim
+is refused. Both run in CI on every change.
 
 ## Licence
 

@@ -99,33 +99,47 @@ function zeeneaAuth(basePath) {
     });
 
     app.get(callbackRoute, async (req, res) => {
-      const pending = openState({ secret: SECRET, token: req.cookies[STATE_COOKIE] });
-      res.clearCookie(STATE_COOKIE, cookieOptions(req));
-
       const deny = (reason) => {
         logger.warn(`Auth0 login refused: ${reason}`);
         res.redirect(errorRoute);
       };
 
-      if (!pending || pending.state !== req.query.state) {
-        return deny('state mismatch');
-      }
-      if (!req.query.code) {
-        return deny('no authorization code');
-      }
+      // No Max-Age on the clear: Express merges it over the past Expires, and RFC 6265 then
+      // prefers Max-Age, which would keep the cookie for another ten minutes.
+      const { maxAge: _maxAge, ...clearOptions } = cookieOptions(req);
+      res.clearCookie(STATE_COOKIE, clearOptions);
 
       try {
+        // Inside the try: a crafted cookie must be refused, never raise out of the route.
+        const pending = openState({ secret: SECRET, token: req.cookies[STATE_COOKIE] });
+
+        if (!pending || pending.state !== req.query.state) {
+          return deny('state mismatch');
+        }
+        if (!req.query.code) {
+          return deny('no authorization code');
+        }
+
         const tokens = await exchangeCode({
           code: req.query.code,
           verifier: pending.verifier,
           redirectUri: AUTH0_CALLBACK_URL,
         });
         const profile = await fetchProfile(tokens.access_token);
-        const groups = profile[AUTH0_GROUP_PROPERTY_NAME] || [];
         const email = profile.email;
 
         if (!email) {
           return deny('no email in profile');
+        }
+
+        // An absent claim means the Auth0 action stopped emitting it, not that the user left the
+        // group: demoting on that would strip Admin from everyone at once, during an incident.
+        const groups = profile[AUTH0_GROUP_PROPERTY_NAME];
+        if (!Array.isArray(groups)) {
+          logger.error(
+            `Auth0 profile has no group list at ${AUTH0_GROUP_PROPERTY_NAME}; refusing login for ${email}`,
+          );
+          return deny('group claim missing or not a list');
         }
 
         const rootRole = rootRoleFor({
