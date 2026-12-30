@@ -41,6 +41,7 @@ application callback URLs keep working.
 | `AUTH0_ALLOWED_GROUP_PREFIX` | no | default `feature-toggle-` |
 | `AUTH0_ADMIN_ROOT_ROLE_ID` | no | default `1` (Admin in OSS) |
 | `AUTH0_VIEWER_ROOT_ROLE_ID` | no | default `3` (Viewer in OSS); the role of a user outside the group |
+| `SECRET` | no | signs the login state cookie; falls back to `AUTH0_CLIENT_SECRET`, which every deployment already mounts, and startup fails if neither is set |
 
 All the usual Unleash variables apply. Note `DATABASE_SSL` defaults to `true` in v8, which is
 what Aurora requires (`rds.force_ssl = 1`).

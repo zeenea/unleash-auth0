@@ -19,12 +19,18 @@ const {
   AUTH0_GROUP_PROPERTY_NAME = 'https://www.zeenea.com/group',
   AUTH0_ALLOWED_GROUP_PREFIX = 'feature-toggle-',
   ENVIRONMENT = 'dev',
-  SECRET,
 } = process.env;
 
 const ADMIN_ROOT_ROLE_ID = Number(process.env.AUTH0_ADMIN_ROOT_ROLE_ID || 1);
 const VIEWER_ROOT_ROLE_ID = Number(process.env.AUTH0_VIEWER_ROOT_ROLE_ID || 3);
 const STATE_COOKIE = 'zeenea_oidc';
+
+// The state cookie is signed with it. SECRET when the deployment provides one, else the Auth0
+// client secret, which every deployment already mounts; fail at startup rather than at first login.
+const SESSION_SECRET = process.env.SECRET || AUTH0_CLIENT_SECRET;
+if (!SESSION_SECRET) {
+  throw new Error('SECRET or AUTH0_CLIENT_SECRET must be set: the login state cookie is signed with it');
+}
 
 const base64url = (buf) => buf.toString('base64url');
 
@@ -84,7 +90,7 @@ function zeeneaAuth(basePath) {
       const state = base64url(crypto.randomBytes(16));
       res.cookie(
         STATE_COOKIE,
-        sealState({ secret: SECRET, data: { state, verifier, ts: Date.now() } }),
+        sealState({ secret: SESSION_SECRET, data: { state, verifier, ts: Date.now() } }),
         cookieOptions(req),
       );
       res.redirect(
@@ -111,7 +117,7 @@ function zeeneaAuth(basePath) {
 
       try {
         // Inside the try: a crafted cookie must be refused, never raise out of the route.
-        const pending = openState({ secret: SECRET, token: req.cookies[STATE_COOKIE] });
+        const pending = openState({ secret: SESSION_SECRET, token: req.cookies[STATE_COOKIE] });
 
         if (!pending || pending.state !== req.query.state) {
           return deny('state mismatch');
