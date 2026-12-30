@@ -1,0 +1,22 @@
+# Mend SBOM: the caller every in-scope repository holds (plan mend-sbom-on-main-merge; ADR 0003's model).
+#
+# Added by `repo-config apply` as .github/workflows/mend-sbom.yml on the repository's production
+# branch (main, else master). It holds no logic: ci-cd's reusable workflow, at the moving tag
+# mend-sbom-v1, runs the SBOM run on the pushed commit, which creates or updates the repository's
+# project in Mend. The registry's `sbom` block is the switch. It runs after the push, so it never
+# blocks a pull request or a merge.
+name: mend-sbom
+
+on:
+  push:
+    branches: [main, master]
+
+# The most the called job can hold: read the code, and the GitHub Packages its build resolves.
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  sbom:
+    uses: zeenea/ci-cd/.github/workflows/mend-sbom.yml@mend-sbom-v1
+    secrets: inherit
