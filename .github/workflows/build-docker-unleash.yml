@@ -40,4 +40,4 @@ jobs:
           context: .
           platforms: linux/amd64,linux/arm64
           push: true
-          tags: ${{ steps.ecr.outputs.registry }}/unleash:${{ env.RELEASE_VERSION }}
+          tags: ${{ steps.ecr.outputs.registry }}/unleash-auth0:${{ env.RELEASE_VERSION }}
