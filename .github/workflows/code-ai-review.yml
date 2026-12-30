@@ -1,0 +1,23 @@
+# Code AI review: the caller every registered repository holds (ADR 0003).
+#
+# Added by the onboarding bot as .github/workflows/code-ai-review.yml. It holds no logic:
+# ci-cd's reusable workflow, at the moving tag code-ai-review-v1, decides whether to review
+# (the registry's code_review block is the switch) and does the review. It never blocks a merge.
+# A `/review` comment from an org member asks for a full review.
+name: code-ai-review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  issue_comment:
+    types: [created]
+
+# The most the called jobs can hold. Comments are written with the review App's token.
+permissions:
+  contents: read
+  pull-requests: read
+
+jobs:
+  review:
+    uses: zeenea/ci-cd/.github/workflows/code-ai-review.yml@code-ai-review-v1
+    secrets: inherit
