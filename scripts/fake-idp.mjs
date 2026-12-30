@@ -1,8 +1,19 @@
+import fs from 'node:fs';
 import http from 'node:http';
 
 const PORT = Number(process.env.PORT || 8080);
-const GROUP = process.env.GROUP ?? 'feature-toggle-dev';
-const EMAIL = process.env.EMAIL || 'alice@example.com';
+const PROFILE_FILE = process.env.PROFILE_FILE || '/app/profile.json';
+const CLAIM = 'https://www.zeenea.com/group';
+
+// Read per request, so a test changes the profile without restarting the container.
+function profile() {
+  const wanted = JSON.parse(fs.readFileSync(PROFILE_FILE, 'utf8'));
+  const body = { email: wanted.email, name: 'Smoke User' };
+  if (!wanted.claimMissing) {
+    body[CLAIM] = wanted.groups || [];
+  }
+  return body;
+}
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://127.0.0.1:${PORT}`);
@@ -31,14 +42,10 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     res.writeHead(200, { 'content-type': 'application/json' });
-    const profile = { email: EMAIL, name: 'Smoke User' };
-    if (process.env.CLAIM_MISSING !== 'true') {
-      profile['https://www.zeenea.com/group'] = GROUP.split(',').filter(Boolean);
-    }
-    return res.end(JSON.stringify(profile));
+    return res.end(JSON.stringify(profile()));
   }
 
   res.writeHead(404).end('not found');
 });
 
-server.listen(PORT, () => console.log(`fake IdP on ${PORT}, group=${GROUP || '(none)'}, email=${EMAIL}`));
+server.listen(PORT, () => console.log(`fake IdP on ${PORT}, profile from ${PROFILE_FILE}`));

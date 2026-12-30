@@ -11,15 +11,15 @@ IDP="unleash-auth0-smoke-idp"
 APP="unleash-auth0-smoke-app"
 IMAGE="unleash-auth0:smoke"
 PORT="${APP_PORT:-14243}"
-IDP_PORT="${IDP_PORT:-18080}"
 BASE="http://127.0.0.1:${PORT}"
 JAR=$(mktemp)
 HDR=$(mktemp)
+PROFILE=$(mktemp)
 
 cleanup() {
   docker rm -f "$APP" "$IDP" "$PG" >/dev/null 2>&1 || true
   docker network rm "$NET" >/dev/null 2>&1 || true
-  rm -f "$JAR" "$HDR"
+  rm -f "$JAR" "$HDR" "$PROFILE"
 }
 trap cleanup EXIT
 cleanup
@@ -32,20 +32,12 @@ expect() { # expected, actual, what
   echo "ok: $3"
 }
 
-start_idp() { # email, group (may be empty), claim missing (true/false)
-  docker rm -f "$IDP" >/dev/null 2>&1 || true
-  docker run -d --name "$IDP" --network "$NET" -e EMAIL="$1" -e GROUP="$2" \
-    -e CLAIM_MISSING="${3:-false}" -p "$IDP_PORT:8080" \
-    -v "$ROOT/scripts/fake-idp.mjs:/app/fake-idp.mjs:ro" \
-    --entrypoint node node:22-alpine /app/fake-idp.mjs >/dev/null
-  for _ in $(seq 1 40); do
-    if [ -n "$(curl -s -o /dev/null -w '%{http_code}' --max-time 1 "http://127.0.0.1:$IDP_PORT/")" ]; then
-      return 0
-    fi
-    sleep 0.5
-  done
-  echo "FAIL: the fake IdP did not answer" >&2
-  exit 1
+set_profile() { # email, groups (comma separated, may be empty), claim missing (true/false)
+  python3 -c '
+import json, sys
+email, groups, missing = sys.argv[1], sys.argv[2], sys.argv[3] == "true"
+print(json.dumps({"email": email, "groups": [g for g in groups.split(",") if g], "claimMissing": missing}))
+' "$1" "$2" "${3:-false}" > "$PROFILE"
 }
 
 login() { # jar; leaves the callback's headers in $HDR, prints where it redirected
@@ -80,7 +72,18 @@ docker run -d --name "$PG" --network "$NET" -e POSTGRES_PASSWORD=smoke -e POSTGR
   postgres:16 >/dev/null
 for _ in $(seq 1 60); do docker exec "$PG" pg_isready -U postgres -q 2>/dev/null && break; sleep 1; done
 
-start_idp alice@example.com feature-toggle-dev
+set_profile alice@example.com feature-toggle-dev
+docker run -d --name "$IDP" --network "$NET" \
+  -v "$ROOT/scripts/fake-idp.mjs:/app/fake-idp.mjs:ro" -v "$PROFILE:/app/profile.json" \
+  --entrypoint node node:22-alpine /app/fake-idp.mjs >/dev/null
+for _ in $(seq 1 40); do
+  if docker exec "$IDP" node -e \
+    "fetch('http://127.0.0.1:8080/none').then(r => process.exit(r.status === 404 ? 0 : 1)).catch(() => process.exit(1))" \
+    >/dev/null 2>&1; then
+    break
+  fi
+  sleep 0.5
+done
 
 docker run -d --name "$APP" --network "$NET" \
   -e DATABASE_URL="postgres://postgres:smoke@$PG:5432/unleash" -e DATABASE_SSL=false \
@@ -105,7 +108,7 @@ expect ADMIN "$(permissions "$JAR")" "the group member is Admin"
 expect 201 "$(status "$JAR" POST /api/admin/projects/default/features '{"name":"smoke-admin"}')" "the Admin may create a flag"
 
 echo "--- the same account once it leaves the group ---"
-start_idp alice@example.com ''
+set_profile alice@example.com ''
 expect "/" "$(login "$JAR")" "the non-member is still logged in, not refused"
 expect "" "$(permissions "$JAR")" "the non-member is Viewer (no ADMIN permission)"
 expect "2 alice@example.com" "$(account "$JAR")" "the account is the existing user, not a new one"
@@ -114,18 +117,18 @@ expect 403 "$(status "$JAR" POST /api/admin/projects/default/features '{"name":"
 expect 0 "$(grep -ci 'max-age' "$HDR" || true)" "the state cookie is cleared without a Max-Age"
 
 echo "--- the same account back in the group ---"
-start_idp alice@example.com feature-toggle-dev
+set_profile alice@example.com feature-toggle-dev
 expect "/" "$(login "$JAR")" "the returning member is logged in"
 expect ADMIN "$(permissions "$JAR")" "promotion back to Admin reaches the existing account"
 
 echo "--- a new account with no group ---"
-start_idp bob@example.com ''
+set_profile bob@example.com ''
 expect "/" "$(login "$JAR")" "the new non-member is logged in"
 expect "" "$(permissions "$JAR")" "a new non-member is created as Viewer"
 expect "bob@example.com" "$(account "$JAR" | cut -d' ' -f2)" "the new account carries the right email"
 
 echo "--- a profile with no group claim ---"
-start_idp carol@example.com '' true
+set_profile carol@example.com '' true
 expect "/api/admin/error-login" "$(login "$JAR")" "a missing claim is refused, not treated as an empty group"
 expect 401 "$(status "$JAR" GET /api/admin/user)" "no session was started for it"
 
